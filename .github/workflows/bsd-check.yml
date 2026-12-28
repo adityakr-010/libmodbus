@@ -1,0 +1,143 @@
+name: Validate BSD portability
+on:
+  push:
+    branches: [validate-bsd-900]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          uname -a
+          ./autogen.sh
+          ./configure
+          make -j2
+          cat > /tmp/timer.c <<'EOF'
+          #include <time.h>
+          #include <stdio.h>
+          #include <unistd.h>
+          int main(void) {
+              struct timespec a,b;
+              long min=1000000,max=0,sum=0;
+              for(int i=0;i<100;i++) {
+                  clock_gettime(CLOCK_MONOTONIC,&a);
+                  usleep(5000);
+                  clock_gettime(CLOCK_MONOTONIC,&b);
+                  long us=(b.tv_sec-a.tv_sec)*1000000L+(b.tv_nsec-a.tv_nsec)/1000L;
+                  if(us<min) min=us;
+                  if(us>max) max=us;
+                  sum+=us;
+              }
+              printf("usleep(5000) min/mean/max us: %ld/%ld/%ld\n",min,sum/100,max);
+              return 0;
+          }
+          EOF
+          cc /tmp/timer.c -o /tmp/timer-check
+          /tmp/timer-check
+          for i in 1 2; do
+            make check || { cat tests/*.log; exit 1; }
+            grep "byte timeout (" tests/unit-test-client.log
+          done
+          set -e
+          cd tests
+          sh ./proxy-tests.sh || exit 1
+          grep 'ALL PROXY TESTS PASS' proxy-test-client.log
+          # Exercise the real server with an independent client status stub in a temporary directory.
+          root=$PWD
+          scratch=$(mktemp -d)
+          cp unit-tests.sh "$scratch/"
+          cd "$scratch"
+          printf '%s\n' '#!/bin/sh' 'echo $$ > server.pid' 'exec "$SERVER"' >unit-test-server
+          printf '%s\n' '#!/bin/sh' 'kill -0 "$(cat server.pid)" || exit 99' 'exit "$RESULT"' >unit-test-client
+          chmod +x unit-test-client unit-test-server
+          export SERVER="$root/unit-test-server"
+          for want in 0 37; do
+              got=0
+              RESULT=$want /bin/sh ./unit-tests.sh || got=$?
+              test "$got" -eq "$want" || { cat unit-test-*.log; exit 1; }
+              if kill -0 "$(cat server.pid)" 2>/dev/null; then exit 1; fi
+              echo "PASS: client status $want preserved, real server stopped"
+          done
+  openbsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Generate portable source distribution
+        run: |
+          ./autogen.sh
+          ./configure
+          make dist
+          mkdir native
+          tar -xzf libmodbus-*.tar.gz --strip-components=1 -C native
+          cmp tests/unit-tests.sh native/tests/unit-tests.sh
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg_add gmake
+          run: |
+            set -e
+            uname -a
+            cd native
+            ./configure MAKE=gmake
+            grep HAVE_NETINET_IP_H config.h
+            gmake -j2
+            set -e
+            cd tests
+            sh ./proxy-tests.sh || exit 1
+            grep 'ALL PROXY TESTS PASS' proxy-test-client.log
+            # Exercise the real server with an independent client status stub in a temporary directory.
+            root=$PWD
+            scratch=$(mktemp -d)
+            cp unit-tests.sh "$scratch/"
+            cd "$scratch"
+            printf '%s\n' '#!/bin/sh' 'echo $$ > server.pid' 'exec "$SERVER"' >unit-test-server
+            printf '%s\n' '#!/bin/sh' 'kill -0 "$(cat server.pid)" || exit 99' 'exit "$RESULT"' >unit-test-client
+            chmod +x unit-test-client unit-test-server
+            export SERVER="$root/unit-test-server"
+            for want in 0 37; do
+                got=0
+                RESULT=$want /bin/sh ./unit-tests.sh || got=$?
+                test "$got" -eq "$want" || { cat unit-test-*.log; exit 1; }
+                if kill -0 "$(cat server.pid)" 2>/dev/null; then exit 1; fi
+                echo "PASS: client status $want preserved, real server stopped"
+            done
+            cd "$root/.."
+            cat > /tmp/timer.c <<'EOF'
+            #include <time.h>
+            #include <stdio.h>
+            #include <unistd.h>
+            int main(void) {
+                struct timespec a,b;
+                long min=1000000,max=0,sum=0;
+                for(int i=0;i<100;i++) {
+                    clock_gettime(CLOCK_MONOTONIC,&a);
+                    usleep(5000);
+                    clock_gettime(CLOCK_MONOTONIC,&b);
+                    long us=(b.tv_sec-a.tv_sec)*1000000L+(b.tv_nsec-a.tv_nsec)/1000L;
+                    if(us<min) min=us;
+                    if(us>max) max=us;
+                    sum+=us;
+                }
+                printf("usleep(5000) min/mean/max us: %ld/%ld/%ld\n",min,sum/100,max);
+                return 0;
+            }
+            EOF
+            cc /tmp/timer.c -o /tmp/timer-check
+            /tmp/timer-check
+            rc=0
+            for i in 1 2; do
+              gmake check || { rc=$?; break; }
+              grep "byte timeout (" tests/unit-test-client.log
+            done
+            if [ "$rc" -ne 0 ]; then cat tests/*.log; fi
+            if pgrep -f '^([^ ]*/)?unit-test-server( |$)' ; then exit 1; fi
+            echo 'No unit-test-server remains'
+            exit "$rc"
