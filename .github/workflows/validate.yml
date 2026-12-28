@@ -41,7 +41,10 @@ jobs:
             set -e
             uname -a
             cd native
+            # OpenBSD requires these declarations before netinet/ip.h.
+            export CPPFLAGS='-include sys/types.h -include netinet/in_systm.h -include netinet/in.h'
             ./configure MAKE=gmake
+            grep HAVE_NETINET_IP_H config.h
             gmake -j2
             rc=0
             gmake check || rc=$?
