@@ -27,14 +27,14 @@ jobs:
           scratch=$(mktemp -d)
           cp unit-tests.sh "$scratch/"
           cd "$scratch"
-          printf '%s\n' '#!/bin/sh' 'echo $ > server.pid' 'exec "$SERVER"' >unit-test-server
+          printf '%s\n' '#!/bin/sh' 'echo $$ > server.pid' 'exec "$SERVER"' >unit-test-server
           printf '%s\n' '#!/bin/sh' 'kill -0 "$(cat server.pid)" || exit 99' 'exit "$RESULT"' >unit-test-client
           chmod +x unit-test-client unit-test-server
           export SERVER="$root/unit-test-server"
           for want in 0 37; do
               got=0
               RESULT=$want /bin/sh ./unit-tests.sh || got=$?
-              test "$got" -eq "$want" || exit 1
+              test "$got" -eq "$want" || { cat unit-test-*.log; exit 1; }
               if kill -0 "$(cat server.pid)" 2>/dev/null; then exit 1; fi
               echo "PASS: client status $want preserved, real server stopped"
           done
@@ -75,14 +75,14 @@ jobs:
             scratch=$(mktemp -d)
             cp unit-tests.sh "$scratch/"
             cd "$scratch"
-            printf '%s\n' '#!/bin/sh' 'echo $ > server.pid' 'exec "$SERVER"' >unit-test-server
+            printf '%s\n' '#!/bin/sh' 'echo $$ > server.pid' 'exec "$SERVER"' >unit-test-server
             printf '%s\n' '#!/bin/sh' 'kill -0 "$(cat server.pid)" || exit 99' 'exit "$RESULT"' >unit-test-client
             chmod +x unit-test-client unit-test-server
             export SERVER="$root/unit-test-server"
             for want in 0 37; do
                 got=0
                 RESULT=$want /bin/sh ./unit-tests.sh || got=$?
-                test "$got" -eq "$want" || exit 1
+                test "$got" -eq "$want" || { cat unit-test-*.log; exit 1; }
                 if kill -0 "$(cat server.pid)" 2>/dev/null; then exit 1; fi
                 echo "PASS: client status $want preserved, real server stopped"
             done
