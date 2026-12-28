@@ -18,6 +18,26 @@ jobs:
           ./configure
           make -j2
           make check || { cat tests/*.log; exit 1; }
+          set -e
+          cd tests
+          sh ./proxy-tests.sh || exit 1
+          grep 'ALL PROXY TESTS PASS' proxy-test-client.log
+          # Exercise the real server with an independent client status stub in a temporary directory.
+          root=$PWD
+          scratch=$(mktemp -d)
+          cp unit-tests.sh "$scratch/"
+          cd "$scratch"
+          printf '%s\n' '#!/bin/sh' 'echo $ > server.pid' 'exec "$SERVER"' >unit-test-server
+          printf '%s\n' '#!/bin/sh' 'kill -0 "$(cat server.pid)" || exit 99' 'exit "$RESULT"' >unit-test-client
+          chmod +x unit-test-client unit-test-server
+          export SERVER="$root/unit-test-server"
+          for want in 0 37; do
+              got=0
+              RESULT=$want /bin/sh ./unit-tests.sh || got=$?
+              test "$got" -eq "$want" || exit 1
+              if kill -0 "$(cat server.pid)" 2>/dev/null; then exit 1; fi
+              echo "PASS: client status $want preserved, real server stopped"
+          done
   openbsd:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -46,6 +66,27 @@ jobs:
             ./configure MAKE=gmake
             grep HAVE_NETINET_IP_H config.h
             gmake -j2
+            set -e
+            cd tests
+            sh ./proxy-tests.sh || exit 1
+            grep 'ALL PROXY TESTS PASS' proxy-test-client.log
+            # Exercise the real server with an independent client status stub in a temporary directory.
+            root=$PWD
+            scratch=$(mktemp -d)
+            cp unit-tests.sh "$scratch/"
+            cd "$scratch"
+            printf '%s\n' '#!/bin/sh' 'echo $ > server.pid' 'exec "$SERVER"' >unit-test-server
+            printf '%s\n' '#!/bin/sh' 'kill -0 "$(cat server.pid)" || exit 99' 'exit "$RESULT"' >unit-test-client
+            chmod +x unit-test-client unit-test-server
+            export SERVER="$root/unit-test-server"
+            for want in 0 37; do
+                got=0
+                RESULT=$want /bin/sh ./unit-tests.sh || got=$?
+                test "$got" -eq "$want" || exit 1
+                if kill -0 "$(cat server.pid)" 2>/dev/null; then exit 1; fi
+                echo "PASS: client status $want preserved, real server stopped"
+            done
+            cd "$root/.."
             rc=0
             gmake check || rc=$?
             if [ "$rc" -ne 0 ]; then cat tests/*.log; fi
